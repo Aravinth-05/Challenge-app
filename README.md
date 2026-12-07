@@ -120,6 +120,22 @@ Good to know:
 - Want a permanent link? Make a free Cloudflare account, add a domain, and
   set up a named tunnel (not needed for a pet project).
 
+## Troubleshooting
+
+**"Port 8000 is already in use"**, or the Owner page says "Not Found" after an
+update: an older copy of the app is still running and is serving old code.
+(Pressing Ctrl+C sometimes leaves it behind. The "Terminate batch job (Y/N)?"
+prompt on Windows is normal - answer `y`.) Fix:
+
+```bat
+stop.bat        (macOS/Linux: ./stop.sh)
+```
+
+It lists what is using the port and asks before stopping it. Then run
+`run.bat` / `share.bat` again. Quick check that you have the new version:
+open `http://localhost:8000/api/members` - "Not signed in" is good, "Not Found"
+means an old copy is still running.
+
 ## Backups
 
 The database (`backend/challenge.db`) holds every member, answer and streak,

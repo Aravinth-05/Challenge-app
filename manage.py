@@ -4,6 +4,7 @@
     python manage.py setup   # venv + dependencies + frontend build + tests
     python manage.py run     # start the app (runs setup first if needed)
     python manage.py share   # start the app + a public tunnel link for friends
+    python manage.py stop    # stop a leftover copy of the app that is still using the port
     python manage.py backup               # back up the database right now
     python manage.py backup-dir [folder]  # show / set where backups are saved
     python manage.py restore [file|latest]  # list backups / restore one (stop the app first)
@@ -15,9 +16,12 @@ Normally you use the wrappers instead: setup.bat / run.bat on Windows,
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -106,6 +110,105 @@ def lan_ip():
         return None
 
 
+def port_in_use(port):
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def fail_if_port_busy(port):
+    """A leftover copy of the app on this port would silently serve OLD code."""
+    if not port_in_use(port):
+        return
+    stop_cmd = "stop.bat" if IS_WIN else "./stop.sh"
+    fail(
+        f"Port {port} is already in use - an older copy of the app is probably still running,\n"
+        "and it would serve OLD code (new pages talking to an old backend).\n"
+        f"Stop it with:   {stop_cmd}\n"
+        "then run this again. (Or use another port, e.g. PORT=9000.)"
+    )
+
+
+def listening_pids(port):
+    """Process IDs that are listening on the given TCP port."""
+    pids = set()
+    if IS_WIN:
+        for proto in ("TCP", "TCPv6"):
+            out = subprocess.run(
+                ["netstat", "-ano", "-p", proto], capture_output=True, text=True
+            ).stdout
+            for line in out.splitlines():
+                parts = line.split()
+                if (
+                    len(parts) >= 5
+                    and parts[3] == "LISTENING"
+                    and parts[1].rsplit(":", 1)[-1] == str(port)
+                    and parts[4].isdigit()
+                ):
+                    pids.add(int(parts[4]))
+    else:
+        out = subprocess.run(
+            ["lsof", "-ti", f"tcp:{port}", "-sTCP:LISTEN"], capture_output=True, text=True
+        ).stdout
+        pids = {int(p) for p in out.split() if p.isdigit()}
+    return pids
+
+
+def stop():
+    """Stop whatever is still running on the app's port (e.g. a leftover old copy)."""
+    port = os.environ.get("PORT", "8000")
+    pids = sorted(listening_pids(port))
+    if not pids:
+        print(f"Nothing is running on port {port}.")
+        return
+    print(f"These process IDs are using port {port}: {', '.join(map(str, pids))}")
+    if input("Stop them? [y/N]: ").strip().lower() != "y":
+        print("Nothing was changed.")
+        return
+    for pid in pids:
+        if IS_WIN:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+        else:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+    time.sleep(1)
+    if port_in_use(port):
+        print(f"Port {port} is still busy. Close the window that is running the app and try again.")
+    else:
+        print(f"Stopped. Port {port} is free.")
+
+
+def wait_for_server(proc, port, timeout=60):
+    """True once the app accepts connections; False if it exits first or never starts."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            return False
+        if port_in_use(port):
+            return True
+        time.sleep(0.3)
+    return False
+
+
+def stop_process(proc):
+    """Stop a child AND everything it started. On Windows the venv's python.exe is only a
+    launcher, so terminate() alone can leave the real server running in the background."""
+    if proc.poll() is not None:
+        return
+    if IS_WIN:
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+    else:
+        proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
 def ensure_ready():
     if not VENV_PY.exists() or not (FRONTEND / "node_modules").is_dir() or not (FRONTEND / "dist").is_dir():
         print("==> First run on this machine - running setup...")
@@ -128,11 +231,16 @@ def share():
 
     ensure_ready()
     port = os.environ.get("PORT", "8000")
+    fail_if_port_busy(port)
 
     server = subprocess.Popen(
         [str(VENV_PY), "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", port],
         cwd=BACKEND,
     )
+    if not wait_for_server(server, port):
+        stop_process(server)
+        fail("The app did not start - see the messages above.")
+
     tunnel = subprocess.Popen(
         [cloudflared, "tunnel", "--no-autoupdate", "--url", f"http://localhost:{port}"],
         stdout=subprocess.PIPE,
@@ -140,6 +248,14 @@ def share():
         text=True,
         bufsize=1,
     )
+
+    # If the app dies later, close the tunnel too so this command exits instead of
+    # leaving a public link that points at nothing.
+    def watch_server():
+        server.wait()
+        stop_process(tunnel)
+
+    threading.Thread(target=watch_server, daemon=True).start()
 
     url_pattern = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
     announced = False
@@ -156,25 +272,20 @@ def share():
                 print("=" * 62 + "\n", flush=True)
             elif "ERR" in line or "error" in line.lower():
                 print(line.rstrip(), flush=True)
-        # tunnel process ended on its own
-        print("\nThe tunnel stopped. Check your internet connection and run again.")
+        # the output ended: the tunnel or the app stopped on its own
+        print("\nThe app or the tunnel stopped. Check the messages above and run again.")
     except KeyboardInterrupt:
         print("\nStopping...")
     finally:
         for proc in (tunnel, server):
-            if proc.poll() is None:
-                proc.terminate()
-        for proc in (tunnel, server):
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            stop_process(proc)
 
 
 def run():
     ensure_ready()
 
     port = os.environ.get("PORT", "8000")
+    fail_if_port_busy(port)
     ip = lan_ip()
     print("\n==> Challenge Board running:")
     print(f"    this computer : http://localhost:{port}")
@@ -183,10 +294,13 @@ def run():
     print("    (Ctrl+C to stop)\n")
 
     cmd = [str(VENV_PY), "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", port]
+    server = subprocess.Popen(cmd, cwd=BACKEND)
     try:
-        subprocess.run(cmd, cwd=BACKEND)
+        server.wait()
     except KeyboardInterrupt:
-        print("\nStopped.")
+        print("\nStopping...")
+    finally:
+        stop_process(server)
 
 
 def _backup_module():
@@ -267,7 +381,7 @@ def restore_cmd(which=None):
 
 
 if __name__ == "__main__":
-    simple = {"setup": setup, "run": run, "share": share, "backup": backup_now}
+    simple = {"setup": setup, "run": run, "share": share, "stop": stop, "backup": backup_now}
     with_arg = {"backup-dir": backup_dir_cmd, "restore": restore_cmd}
     args = sys.argv[1:]
     if len(args) == 1 and args[0] in simple:
