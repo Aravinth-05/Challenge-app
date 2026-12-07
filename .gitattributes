@@ -1,0 +1,4 @@
+# Keep line endings correct no matter which OS checks the repo out.
+* text=auto
+*.sh text eol=lf
+*.bat text eol=crlf

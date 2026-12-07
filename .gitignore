@@ -1,0 +1,16 @@
+# Local state - never commit (database holds users + password hashes; key signs logins)
+backend/challenge.db
+backend/challenge.db-*
+backend/secret.key
+.env
+
+# Machine-specific builds - recreated by ./setup.sh
+backend/venv/
+frontend/node_modules/
+frontend/dist/
+
+# Caches / OS noise
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store

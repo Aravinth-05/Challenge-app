@@ -1,0 +1,13 @@
+# Pinned to the versions this app was built and tested with.
+# bcrypt is pinned explicitly: passlib breaks with some newer bcrypt releases.
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+SQLAlchemy==2.1.9
+passlib==1.9.6
+bcrypt==5.1.0
+PyJWT==2.15.1
+# IST day boundaries use zoneinfo; Windows has no system tz database.
+tzdata==2026.6
+# tests
+pytest==9.2.0
+httpx==0.29.0
