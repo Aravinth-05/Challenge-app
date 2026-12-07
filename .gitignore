@@ -9,6 +9,11 @@ backend/venv/
 frontend/node_modules/
 frontend/dist/
 
+# Editor / IDE settings (PyCharm, VS Code)
+.idea/
+.vscode/
+*.iml
+
 # Caches / OS noise
 __pycache__/
 *.pyc
