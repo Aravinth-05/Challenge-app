@@ -99,13 +99,29 @@ cd backend && ./venv/bin/python -m pytest tests -q    # streak-engine tests
 - Passwords travel over plain http on a local network. Fine at home; tell
   friends not to reuse a real password.
 
-### Outside your home network (not set up yet)
+### Outside your home network - one command
 
-```bash
-# macOS: brew install cloudflared      Windows: winget install Cloudflare.cloudflared
-cloudflared tunnel --url http://localhost:8000
-```
+Friends anywhere can use the app through a free Cloudflare quick tunnel
+(no account, no domain, no router changes).
 
-This prints a temporary public `https://...trycloudflare.com` URL (it changes
-each time). For a permanent URL, set up a named tunnel with a Cloudflare
-account and a domain you own.
+1. Install the tunnel client once:
+   - Windows: `winget install Cloudflare.cloudflared` (then open a **new** terminal)
+   - macOS: `brew install cloudflared`
+2. Start the app and the tunnel together:
+   - Windows: `share.bat`
+   - macOS / Linux: `./share.sh`
+3. It prints a link like `https://random-words.trycloudflare.com` - send that
+   to your friends. They sign up and play from their phones.
+
+Good to know:
+- The link changes every time you restart. Re-share the new one.
+- Your laptop must stay on, awake and online while friends use it.
+- Closing the window stops both the app and the link.
+- Want a permanent link? Make a free Cloudflare account, add a domain, and
+  set up a named tunnel (not needed for a pet project).
+
+## Backups
+
+All data lives in `backend/challenge.db` on the hosting laptop and is NOT in
+git. If the laptop is lost or wiped, the data is gone unless you copied that
+file somewhere else.

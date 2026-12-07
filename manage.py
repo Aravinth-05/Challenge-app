@@ -3,12 +3,14 @@
 
     python manage.py setup   # venv + dependencies + frontend build + tests
     python manage.py run     # start the app (runs setup first if needed)
+    python manage.py share   # start the app + a public tunnel link for friends
 
 Normally you use the wrappers instead: setup.bat / run.bat on Windows,
 ./setup.sh / ./run.sh on macOS and Linux.
 """
 
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -101,13 +103,73 @@ def lan_ip():
         return None
 
 
-def run():
+def ensure_ready():
     if not VENV_PY.exists() or not (FRONTEND / "node_modules").is_dir() or not (FRONTEND / "dist").is_dir():
         print("==> First run on this machine - running setup...")
         setup()
     elif frontend_stale():
         print("==> Frontend source changed - rebuilding...")
         sh([shutil.which("npm"), "run", "build", "--silent"], cwd=FRONTEND)
+
+
+def share():
+    """Start the app AND a Cloudflare quick tunnel, then print the public URL."""
+    cloudflared = shutil.which("cloudflared")
+    if not cloudflared:
+        install = (
+            "winget install Cloudflare.cloudflared   (then open a NEW terminal)"
+            if IS_WIN
+            else "brew install cloudflared"
+        )
+        fail(f"cloudflared is not installed. Install it with:\n    {install}\nthen run this again.")
+
+    ensure_ready()
+    port = os.environ.get("PORT", "8000")
+
+    server = subprocess.Popen(
+        [str(VENV_PY), "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", port],
+        cwd=BACKEND,
+    )
+    tunnel = subprocess.Popen(
+        [cloudflared, "tunnel", "--no-autoupdate", "--url", f"http://localhost:{port}"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+
+    url_pattern = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+    announced = False
+    try:
+        for line in tunnel.stdout:
+            match = url_pattern.search(line)
+            if match and not announced:
+                announced = True
+                url = match.group(0)
+                print("\n" + "=" * 62)
+                print("  SHARE THIS LINK WITH YOUR FRIENDS:")
+                print(f"  {url}")
+                print("  (changes every time you restart; keep this window open)")
+                print("=" * 62 + "\n", flush=True)
+            elif "ERR" in line or "error" in line.lower():
+                print(line.rstrip(), flush=True)
+        # tunnel process ended on its own
+        print("\nThe tunnel stopped. Check your internet connection and run again.")
+    except KeyboardInterrupt:
+        print("\nStopping...")
+    finally:
+        for proc in (tunnel, server):
+            if proc.poll() is None:
+                proc.terminate()
+        for proc in (tunnel, server):
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+def run():
+    ensure_ready()
 
     port = os.environ.get("PORT", "8000")
     ip = lan_ip()
@@ -125,7 +187,7 @@ def run():
 
 
 if __name__ == "__main__":
-    commands = {"setup": setup, "run": run}
+    commands = {"setup": setup, "run": run, "share": share}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         print(__doc__)
         sys.exit(2)
