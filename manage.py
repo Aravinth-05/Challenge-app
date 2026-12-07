@@ -4,6 +4,9 @@
     python manage.py setup   # venv + dependencies + frontend build + tests
     python manage.py run     # start the app (runs setup first if needed)
     python manage.py share   # start the app + a public tunnel link for friends
+    python manage.py backup               # back up the database right now
+    python manage.py backup-dir [folder]  # show / set where backups are saved
+    python manage.py restore [file|latest]  # list backups / restore one (stop the app first)
 
 Normally you use the wrappers instead: setup.bat / run.bat on Windows,
 ./setup.sh / ./run.sh on macOS and Linux.
@@ -186,9 +189,91 @@ def run():
         print("\nStopped.")
 
 
+def _backup_module():
+    sys.path.insert(0, str(BACKEND))
+    from app import backup  # standard library only, so no venv needed
+
+    return backup
+
+
+def backup_now():
+    """Make a backup right now."""
+    backup = _backup_module()
+    path = backup.make_backup()
+    if path is None:
+        fail("There is no database to back up yet. Start the app and create an account first.")
+    dest = backup.backup_dir()
+    print(f"Backup saved: {path}")
+    print(f"Folder: {dest}  ({len(backup.list_backups(dest))} backups kept, newest 28 are retained)")
+
+
+def backup_dir_cmd(folder=None):
+    """Show or set the folder backups are written to."""
+    backup = _backup_module()
+    if folder is None:
+        print(f"Backups go to: {backup.backup_dir()}")
+        print("Change it with:  backup-dir <folder>   (e.g. a OneDrive / Google Drive / Dropbox folder)")
+        return
+    dest = Path(folder).expanduser()
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+        probe = dest / ".write-test"
+        probe.write_text("ok")
+        probe.unlink()
+    except OSError as exc:
+        fail(f"Cannot write to that folder: {exc}")
+    backup.CONFIG_FILE.write_text(str(dest.resolve()) + "\n", encoding="utf-8")
+    print(f"Backups will now be saved to: {dest.resolve()}")
+    print("Restart the app for it to take effect. Run 'backup' to make one now.")
+
+
+def restore_cmd(which=None):
+    """Replace the current database with a backup (stop the app first)."""
+    backup = _backup_module()
+    dest = backup.backup_dir()
+    available = backup.list_backups(dest)
+
+    if which is None:
+        if not available:
+            fail(f"No backups found in {dest}")
+        print(f"Backups in {dest} (newest last):")
+        for p in available:
+            print(f"  {p.name}")
+        print("\nRestore one with:  restore <file name>   or   restore latest")
+        return
+
+    if which == "latest":
+        if not available:
+            fail(f"No backups found in {dest}")
+        source = available[-1]
+    else:
+        source = Path(which)
+        if not source.is_file():
+            source = dest / which
+    try:
+        backup.validate_backup(source)
+    except ValueError as exc:
+        fail(str(exc))
+
+    print(f"This will REPLACE the current database with: {source}")
+    print("Make sure the app is stopped first. The current database is saved before replacing it.")
+    if input("Type YES to continue: ").strip() != "YES":
+        print("Cancelled. Nothing was changed.")
+        return
+    safety = backup.restore(source)
+    if safety:
+        print(f"Previous database saved as: {safety}")
+    print("Restore complete. Start the app again.")
+
+
 if __name__ == "__main__":
-    commands = {"setup": setup, "run": run, "share": share}
-    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+    simple = {"setup": setup, "run": run, "share": share, "backup": backup_now}
+    with_arg = {"backup-dir": backup_dir_cmd, "restore": restore_cmd}
+    args = sys.argv[1:]
+    if len(args) == 1 and args[0] in simple:
+        simple[args[0]]()
+    elif 1 <= len(args) <= 2 and args[0] in with_arg:
+        with_arg[args[0]](*args[1:])
+    else:
         print(__doc__)
         sys.exit(2)
-    commands[sys.argv[1]]()

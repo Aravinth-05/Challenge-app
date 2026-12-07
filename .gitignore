@@ -2,6 +2,8 @@
 backend/challenge.db
 backend/challenge.db-*
 backend/secret.key
+backend/backup_dir.txt
+backups/
 .env
 
 # Machine-specific builds - recreated by ./setup.sh

@@ -3,6 +3,7 @@ import api, { errMsg } from "../api";
 
 export default function OwnerPage() {
   const [questions, setQuestions] = useState(null);
+  const [members, setMembers] = useState([]);
   const [spots, setSpots] = useState(null);
   const [newText, setNewText] = useState("");
   const [newGood, setNewGood] = useState(true);
@@ -11,9 +12,14 @@ export default function OwnerPage() {
   const [notice, setNotice] = useState("");
 
   async function loadAll() {
-    const [q, s] = await Promise.all([api.get("/questions/all"), api.get("/settings")]);
+    const [q, s, m] = await Promise.all([
+      api.get("/questions/all"),
+      api.get("/settings"),
+      api.get("/members"),
+    ]);
     setQuestions(q.data);
     setSpots(s.data);
+    setMembers(m.data);
     setCap(String(s.data.member_cap));
   }
 
@@ -62,6 +68,21 @@ export default function OwnerPage() {
     }
   }
 
+  async function removeMember(m) {
+    const ok = window.confirm(
+      `Remove ${m.name}? This permanently deletes their account, answers and streaks.`
+    );
+    if (!ok) return;
+    setError("");
+    try {
+      await api.delete(`/members/${m.id}`);
+      await loadAll();
+      flash(`${m.name} removed`);
+    } catch (err) {
+      setError(errMsg(err));
+    }
+  }
+
   if (error && !questions) return <p className="error">{error}</p>;
   if (!questions) return <p className="muted">Loading...</p>;
 
@@ -104,6 +125,25 @@ export default function OwnerPage() {
       </form>
 
       <h3>Members</h3>
+      <div className="card member-list">
+        {members.map((m) => (
+          <div key={m.id} className="member-row">
+            <div>
+              <span className="member-name">{m.name}</span>
+              {m.is_owner && <span className="chip">owner</span>}
+              <div className="muted">
+                Joined {new Date(m.created_at + "Z").toLocaleDateString()}
+              </div>
+            </div>
+            {!m.is_owner && (
+              <button className="btn btn-danger" onClick={() => removeMember(m)}>
+                Remove
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+
       <form className="card add-q" onSubmit={saveCap}>
         <p className="muted">
           Currently {spots.member_count} member{spots.member_count === 1 ? "" : "s"}. Signup

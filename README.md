@@ -122,6 +122,42 @@ Good to know:
 
 ## Backups
 
-All data lives in `backend/challenge.db` on the hosting laptop and is NOT in
-git. If the laptop is lost or wiped, the data is gone unless you copied that
-file somewhere else.
+The database (`backend/challenge.db`) holds every member, answer and streak,
+and is deliberately NOT in git. To protect it, the app **backs it up
+automatically**: once at start-up (unless one is under an hour old), then every
+6 hours while running. It keeps the newest 28 copies (about a week).
+
+By default copies go to a `backups/` folder inside the project - that guards
+against mistakes and corruption but NOT against losing the laptop. To survive
+that, point backups at a cloud-synced folder (OneDrive, Google Drive, Dropbox):
+
+```bat
+py manage.py backup-dir "C:\Users\YourName\OneDrive\challenge-backups"
+```
+
+(macOS/Linux: `python3 manage.py backup-dir ~/Dropbox/challenge-backups`.)
+Restart the app afterwards. The choice is saved in `backend/backup_dir.txt`
+(not in git).
+
+| What | Command |
+|---|---|
+| Back up right now | `py manage.py backup` |
+| Show / change the backup folder | `py manage.py backup-dir [folder]` |
+| List backups | `py manage.py restore` |
+| Restore the newest backup | `py manage.py restore latest` |
+| Restore a specific one | `py manage.py restore challenge-20261207-120000.db` |
+
+(On macOS/Linux use `python3` instead of `py`.)
+
+### If the laptop is lost or wiped
+
+1. On the new machine: clone the repo and run `run.bat` once, then stop it (Ctrl+C).
+2. Point it at your cloud backup folder: `py manage.py backup-dir "<folder>"`.
+3. `py manage.py restore latest`, type `YES`, then start the app again.
+
+Everyone's members, answers and streaks are back. Logins also stay valid if you
+copy `backend/secret.key` from the old machine; without it, friends simply sign
+in again with the same name and password.
+
+Restoring first saves the current database as `before-restore-<time>.db` in the
+backup folder, and always asks you to type YES. Stop the app before restoring.

@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -5,11 +6,24 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import backup
 from .database import Base, SessionLocal, engine
-from .routers import auth, leaderboard, poll, questions, settings, summary
+from .routers import auth, leaderboard, members, poll, questions, settings, summary
 from .seed import seed
 
-app = FastAPI(title="Challenge Board")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        seed(db)
+    finally:
+        db.close()
+    backup.start_scheduler()
+    yield
+
+
+app = FastAPI(title="Challenge Board", lifespan=lifespan)
 
 # Dev mode only: the Vite dev server on :5173 proxies /api here.
 app.add_middleware(
@@ -25,16 +39,7 @@ app.include_router(poll.router)
 app.include_router(summary.router)
 app.include_router(leaderboard.router)
 app.include_router(settings.router)
-
-
-@app.on_event("startup")
-def on_startup():
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-    try:
-        seed(db)
-    finally:
-        db.close()
+app.include_router(members.router)
 
 
 # Production mode: serve the built React bundle from the same process.
